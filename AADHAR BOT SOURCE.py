@@ -9,6 +9,12 @@ API_KEY   = "JOIN_@numinfobymahesh"
 TG_API = f"https://api.telegram.org/bot{BOT_TOKEN}"
 user_sessions = {}
 
+# Force join channels
+FORCE_CHANNELS = [
+    {"chat_id": "@PANELEMPIRE2", "name": "PANELEMPIRE2", "url": "https://t.me/PANELEMPIRE2"},
+    {"chat_id": "@jalimjoker420", "name": "jalimjoker420", "url": "https://t.me/jalimjoker420"},
+]
+
 
 def tg_post(method: str, payload: dict = None, files: dict = None):
     try:
@@ -26,6 +32,50 @@ def api_post(endpoint: str, payload: dict):
         headers={"Content-Type": "application/json", "X-API-Key": API_KEY},
         timeout=35,
     )
+
+
+def is_user_joined(user_id: int) -> bool:
+    """Check if user has joined all force channels."""
+    for ch in FORCE_CHANNELS:
+        try:
+            r = requests.get(
+                f"{TG_API}/getChatMember",
+                params={"chat_id": ch["chat_id"], "user_id": user_id},
+                timeout=15,
+            ).json()
+            status = r.get("result", {}).get("status", "")
+            if status not in ("member", "administrator", "creator"):
+                return False
+        except Exception:
+            return False
+    return True
+
+
+def force_join_kb():
+    rows = []
+    for ch in FORCE_CHANNELS:
+        rows.append([{"text": f"📢 Join {ch['name']}", "url": ch["url"]}])
+    rows.append([{"text": "✅ Joined — Verify", "callback_data": "verify_join"}])
+    return {"inline_keyboard": rows}
+
+
+def force_join_text():
+    return (
+        "🔒 *Force Join Required*\n\n"
+        "Bot use karne ke liye pehle neeche diye gaye channels join karein:\n\n"
+        "1️⃣ PANELEMPIRE2\n"
+        "2️⃣ jalimjoker420\n\n"
+        "Join karne ke baad *✅ Joined — Verify* par click karein."
+    )
+
+
+def send_force_join(chat_id: int):
+    tg_post("sendMessage", {
+        "chat_id": chat_id,
+        "text": force_join_text(),
+        "parse_mode": "Markdown",
+        "reply_markup": force_join_kb(),
+    })
 
 
 def main_menu():
@@ -53,6 +103,44 @@ def handle_callback(cb: dict):
     data = cb.get("data", "")
 
     tg_post("answerCallbackQuery", {"callback_query_id": cb_id})
+
+    # Force join verify
+    if data == "verify_join":
+        if is_user_joined(user_id):
+            tg_post("editMessageText", {
+                "chat_id": chat_id,
+                "message_id": msg_id,
+                "text": (
+                    "✅ *Verification Successful!*\n\n"
+                    "🔐 *Aadhaar PDF Downloader v2.0*\n\n"
+                    "Neeche diye gaye button se shuru karein:"
+                ),
+                "parse_mode": "Markdown",
+                "reply_markup": main_menu(),
+            })
+        else:
+            tg_post("editMessageText", {
+                "chat_id": chat_id,
+                "message_id": msg_id,
+                "text": (
+                    "❌ *Aapne abhi tak dono channels join nahi kiya!*\n\n"
+                    "Pehle neeche diye gaye channels join karein, phir verify karein."
+                ),
+                "parse_mode": "Markdown",
+                "reply_markup": force_join_kb(),
+            })
+        return
+
+    # Block other actions if not joined
+    if not is_user_joined(user_id):
+        tg_post("editMessageText", {
+            "chat_id": chat_id,
+            "message_id": msg_id,
+            "text": force_join_text(),
+            "parse_mode": "Markdown",
+            "reply_markup": force_join_kb(),
+        })
+        return
 
     if data == "start_dl":
         user_sessions[user_id] = {"step": "mobile"}
@@ -125,6 +213,9 @@ def handle_message(msg: dict):
 
     if text.startswith("/start"):
         user_sessions.pop(user_id, None)
+        if not is_user_joined(user_id):
+            send_force_join(chat_id)
+            return
         tg_post("sendMessage", {
             "chat_id": chat_id,
             "text": (
@@ -147,11 +238,19 @@ def handle_message(msg: dict):
 
     sess = user_sessions.get(user_id)
     if not sess:
+        if not is_user_joined(user_id):
+            send_force_join(chat_id)
+            return
         tg_post("sendMessage", {
             "chat_id": chat_id,
             "text": "Shuru karne ke liye /start bhejein.",
             "reply_markup": main_menu(),
         })
+        return
+
+    # Block session steps if user left channels
+    if not is_user_joined(user_id):
+        send_force_join(chat_id)
         return
 
     step = sess.get("step")
